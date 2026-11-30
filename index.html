@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Kebapçı Yalçın</title>
+<style>
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    background: #000;
+    overflow: hidden;
+    cursor: none;
+  }
+  /* Ekranın tamamı; ?rotate=90 / 270 ile döndürülebilir */
+  #stage {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    overflow: hidden;
+    background: #000;
+  }
+  /* Görünen 9:16 video alanı */
+  #frame {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    overflow: hidden;
+    background: #000;
+  }
+  /* iframe videodan daha uzun: YouTube başlığı / logosu / önerileri
+     görünen alanın dışında kalır, video ise ortada tam oturur */
+  #frame iframe {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    border: 0;
+    pointer-events: none;
+  }
+  /* Video gerçekten oynayana kadar her şeyi gizleyen siyah perde */
+  #curtain {
+    position: absolute;
+    inset: 0;
+    background: #000;
+    opacity: 1;
+    transition: opacity .35s linear;
+    pointer-events: none;
+  }
+  #curtain.open { opacity: 0; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="frame">
+    <div id="player"></div>
+    <div id="curtain"></div>
+  </div>
+</div>
+
+<script>
+/* ------------------------------------------------------------------
+   AYARLAR
+   Adres çubuğundan da değiştirilebilir, örn:  ?rotate=90&sound=1
+   ------------------------------------------------------------------ */
+var params = new URLSearchParams(location.search);
+var CONFIG = {
+  // @kebapciyalcin kanal kimliği
+  channelId: params.get('channel') || 'UCjeV4c2xUwVuU2nuEDJcTIQ',
+  // 0 | 90 | 270 — TV fiziksel olarak dik asılı ama görüntü yatay geliyorsa
+  rotate: parseInt(params.get('rotate') || '0', 10),
+  // 1 = sesli dene (tarayıcı izin vermezse sessiz devam eder)
+  sound: params.get('sound') === '1',
+  // 1 = videoları karışık sırayla oynat
+  shuffle: params.get('shuffle') === '1',
+  // Yeni yüklenen shorts'ları almak için sayfayı yenileme aralığı (saat)
+  refreshHours: parseFloat(params.get('refresh') || '3'),
+  // Bu kadar saniye oynatma olmazsa sonraki videoya geç
+  stallSeconds: 20
+};
+
+// "UC…" kanal kimliğinden YouTube'un otomatik "yalnızca Shorts" listesi: "UUSH…"
+var PLAYLIST_ID = 'UUSH' + CONFIG.channelId.slice(2);
+// iframe'in üstten ve alttan taşan (gizlenen) kısmı, piksel
+var BLEED = 260;
+
+/* ---------- Yerleşim ---------- */
+var stage = document.getElementById('stage');
+var frame = document.getElementById('frame');
+var curtain = document.getElementById('curtain');
+
+function layout() {
+  var vw = window.innerWidth, vh = window.innerHeight;
+  var rotated = CONFIG.rotate === 90 || CONFIG.rotate === 270;
+  var sw = rotated ? vh : vw;   // sahne genişliği
+  var sh = rotated ? vw : vh;   // sahne yüksekliği
+
+  stage.style.width = sw + 'px';
+  stage.style.height = sh + 'px';
+  stage.style.transform =
+    'translate(-50%, -50%) rotate(' + (rotated ? CONFIG.rotate : 0) + 'deg)';
+
+  // Sahneye sığan en büyük 9:16 alan
+  var w = Math.min(sw, sh * 9 / 16);
+  var h = w * 16 / 9;
+  frame.style.width = w + 'px';
+  frame.style.height = h + 'px';
+  frame.style.marginLeft = (-w / 2) + 'px';
+  frame.style.marginTop = (-h / 2) + 'px';
+
+  var iframe = frame.querySelector('iframe');
+  if (iframe) {
+    iframe.style.top = (-BLEED) + 'px';
+    iframe.style.height = (h + BLEED * 2) + 'px';
+  }
+}
+window.addEventListener('resize', layout);
+layout();
+
+/* ---------- Oynatıcı ---------- */
+var player = null;
+var lastProgress = Date.now();
+var lastTime = -1;
+var pageLoadedAt = Date.now();
+var wantsReload = false;
+
+function reloadPage() {
+  // Önbelleğe takılmadan yenile; ağ yoksa mevcut sayfa çalışmaya devam eder
+  fetch(location.href, { cache: 'no-store' })
+    .then(function () { location.reload(); })
+    .catch(function () { /* internet yok — sonra tekrar dene */ });
+}
+
+window.onYouTubeIframeAPIReady = function () {
+  player = new YT.Player('player', {
+    width: '100%',
+    height: '100%',
+    host: 'https://www.youtube-nocookie.com',
+    playerVars: {
+      listType: 'playlist',
+      list: PLAYLIST_ID,
+      autoplay: 1,
+      mute: 1,              // otomatik oynatma için sessiz başla
+      controls: 0,
+      loop: 1,
+      playsinline: 1,
+      rel: 0,
+      fs: 0,
+      disablekb: 1,
+      iv_load_policy: 3,
+      cc_load_policy: 0,
+      modestbranding: 1,
+      origin: location.origin
+    },
+    events: {
+      onReady: onReady,
+      onStateChange: onStateChange,
+      onError: onError
+    }
+  });
+};
+
+function onReady() {
+  layout();
+  if (CONFIG.shuffle) {
+    player.setShuffle(true);
+    player.playVideoAt(0);
+  }
+  player.setLoop(true);
+  player.playVideo();
+}
+
+function onStateChange(e) {
+  if (e.data === YT.PlayerState.PLAYING) {
+    lastProgress = Date.now();
+    // Başlık/yüklenme katmanları kaybolsun diye kısa bir gecikmeyle perdeyi aç
+    setTimeout(function () {
+      if (player.getPlayerState() === YT.PlayerState.PLAYING) {
+        curtain.classList.add('open');
+      }
+    }, 250);
+    if (CONFIG.sound) tryUnmute();
+  } else if (e.data === YT.PlayerState.ENDED) {
+    curtain.classList.remove('open');
+    if (wantsReload) { reloadPage(); return; }
+    // loop=1 listeyi başa sarar; sarmazsa elle başa dön
+    setTimeout(function () {
+      if (player.getPlayerState() === YT.PlayerState.ENDED) player.playVideoAt(0);
+    }, 1500);
+  } else if (e.data === YT.PlayerState.UNSTARTED || e.data === YT.PlayerState.CUED) {
+    // Videolar arası geçiş: küçük resim / başlık görünmesin
+    curtain.classList.remove('open');
+    if (wantsReload) { reloadPage(); wantsReload = false; }
+  } else if (e.data === YT.PlayerState.PAUSED) {
+    // Kiosk: asla duraklatılmış kalma
+    setTimeout(function () {
+      if (player.getPlayerState() === YT.PlayerState.PAUSED) player.playVideo();
+    }, 500);
+  }
+}
+
+function onError() {
+  // Gömülemeyen / silinmiş video: atla
+  curtain.classList.remove('open');
+  setTimeout(function () { try { player.nextVideo(); } catch (_) {} }, 500);
+}
+
+function tryUnmute() {
+  try {
+    player.unMute();
+    player.setVolume(100);
+    // Tarayıcı sesli otomatik oynatmayı engellerse video durur → sessize dön
+    setTimeout(function () {
+      if (player.getPlayerState() !== YT.PlayerState.PLAYING) {
+        player.mute();
+        player.playVideo();
+        CONFIG.sound = false;
+      }
+    }, 800);
+  } catch (_) {}
+}
+
+// Kumandada OK / herhangi bir tuş / dokunma: sesi aç-kapat
+function toggleSound() {
+  if (!player || !player.isMuted) return;
+  if (player.isMuted()) { CONFIG.sound = true; player.unMute(); player.setVolume(100); }
+  else { CONFIG.sound = false; player.mute(); }
+  player.playVideo();
+}
+document.addEventListener('click', toggleSound);
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Enter' || e.key === ' ' || e.key === 'm' || e.key === 'M') toggleSound();
+});
+
+/* ---------- Bekçi: takılma, kopma, periyodik yenileme ---------- */
+setInterval(function () {
+  var now = Date.now();
+
+  if (player && player.getCurrentTime) {
+    var t = player.getCurrentTime();
+    if (t !== lastTime) { lastTime = t; lastProgress = now; }
+
+    var stalled = (now - lastProgress) / 1000;
+    if (stalled > CONFIG.stallSeconds * 3) {
+      reloadPage();                       // tamamen takıldı
+      lastProgress = now;
+    } else if (stalled > CONFIG.stallSeconds) {
+      curtain.classList.remove('open');
+      try { player.nextVideo(); player.playVideo(); } catch (_) {}
+    }
+  } else if (now - pageLoadedAt > 30000 && !player) {
+    reloadPage();                         // YouTube API hiç yüklenmedi
+    pageLoadedAt = now;
+  }
+
+  // Yeni shorts'lar için: süre dolunca bir sonraki video geçişinde yenile
+  if (CONFIG.refreshHours > 0 &&
+      now - pageLoadedAt > CONFIG.refreshHours * 3600 * 1000) {
+    wantsReload = true;
+  }
+}, 2000);
+
+window.addEventListener('online', function () {
+  if (!player) reloadPage();
+});
+
+/* ---------- Ekran uyku moduna geçmesin ---------- */
+function keepAwake() {
+  if (navigator.wakeLock && document.visibilityState === 'visible') {
+    navigator.wakeLock.request('screen').catch(function () {});
+  }
+}
+document.addEventListener('visibilitychange', keepAwake);
+keepAwake();
+
+/* ---------- YouTube IFrame API ---------- */
+(function () {
+  var s = document.createElement('script');
+  s.src = 'https://www.youtube.com/iframe_api';
+  s.onerror = function () { setTimeout(reloadPage, 10000); };
+  document.head.appendChild(s);
+})();
+</script>
+</body>
+</html>
