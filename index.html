@@ -72,8 +72,9 @@ var CONFIG = {
   rotate: parseInt(params.get('rotate') || '0', 10),
   // 1 = sesli dene (tarayıcı izin vermezse sessiz devam eder)
   sound: params.get('sound') === '1',
-  // 1 = videoları karışık sırayla oynat
-  shuffle: params.get('shuffle') === '1',
+  // Her açılışta rastgele bir videodan başla ve karışık sırayla oynat
+  // (?shuffle=0 ile kapatılır: en yeniden eskiye sırayla oynar)
+  shuffle: params.get('shuffle') !== '0',
   // Yeni yüklenen shorts'ları almak için sayfayı yenileme aralığı (saat)
   refreshHours: parseFloat(params.get('refresh') || '3'),
   // Bu kadar saniye oynatma olmazsa sonraki videoya geç
@@ -124,6 +125,8 @@ var lastProgress = Date.now();
 var lastTime = -1;
 var pageLoadedAt = Date.now();
 var wantsReload = false;
+// Rastgele başlangıç videosu seçilene kadar perde kapalı kalır
+var startPicked = !CONFIG.shuffle;
 
 function reloadPage() {
   // Önbelleğe takılmadan yenile; ağ yoksa mevcut sayfa çalışmaya devam eder
@@ -163,12 +166,27 @@ window.onYouTubeIframeAPIReady = function () {
 
 function onReady() {
   layout();
-  if (CONFIG.shuffle) {
-    player.setShuffle(true);
-    player.playVideoAt(0);
-  }
   player.setLoop(true);
-  player.playVideo();
+  if (CONFIG.shuffle) pickRandomStart(0);
+  else player.playVideo();
+}
+
+// Liste yüklenince karıştır ve rastgele bir videodan başla
+function pickRandomStart(attempt) {
+  var list = player.getPlaylist && player.getPlaylist();
+  if (!list || !list.length) {
+    if (attempt < 50) {
+      setTimeout(function () { pickRandomStart(attempt + 1); }, 200);
+    } else {
+      startPicked = true;               // liste gelmedi: sırayla devam et
+      player.playVideo();
+    }
+    return;
+  }
+  player.setShuffle(true);
+  player.playVideoAt(Math.floor(Math.random() * list.length));
+  // Seçilen video yüklenmeye başlasın, sonra perdenin açılmasına izin ver
+  setTimeout(function () { startPicked = true; }, 300);
 }
 
 function onStateChange(e) {
@@ -176,7 +194,7 @@ function onStateChange(e) {
     lastProgress = Date.now();
     // Başlık/yüklenme katmanları kaybolsun diye kısa bir gecikmeyle perdeyi aç
     setTimeout(function () {
-      if (player.getPlayerState() === YT.PlayerState.PLAYING) {
+      if (startPicked && player.getPlayerState() === YT.PlayerState.PLAYING) {
         curtain.classList.add('open');
       }
     }, 250);
