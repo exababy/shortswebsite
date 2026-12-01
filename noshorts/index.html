@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Kebapçı Yalçın</title>
+<style>html, body { margin: 0; height: 100%; background: #000; }</style>
+</head>
+<body>
+<script>
+// Ana sayfayı aynen yükler; adres /noshorts olduğu için ana sayfa
+// Shorts yerine normal videoları oynatır. Tek kaynak: ../index.html
+function load() {
+  fetch('../index.html', { cache: 'no-store' })
+    .then(function (r) { if (!r.ok) throw 0; return r.text(); })
+    .then(function (t) { document.open(); document.write(t); document.close(); })
+    .catch(function () { setTimeout(load, 10000); });
+}
+load();
+</script>
+</body>
+</html>
