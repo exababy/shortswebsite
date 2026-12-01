@@ -68,6 +68,8 @@ var params = new URLSearchParams(location.search);
 var CONFIG = {
   // @kebapciyalcin kanal kimliği
   channelId: params.get('channel') || 'UCjeV4c2xUwVuU2nuEDJcTIQ',
+  // ?noshorts → Shorts yerine kanalın normal (yatay) videolarını oynat
+  noShorts: params.has('noshorts') && params.get('noshorts') !== '0',
   // 0 | 90 | 270 — TV fiziksel olarak dik asılı ama görüntü yatay geliyorsa
   rotate: parseInt(params.get('rotate') || '0', 10),
   // 1 = sesli dene (tarayıcı izin vermezse sessiz devam eder)
@@ -82,7 +84,10 @@ var CONFIG = {
 };
 
 // "UC…" kanal kimliğinden YouTube'un otomatik "yalnızca Shorts" listesi: "UUSH…"
-var PLAYLIST_ID = 'UUSH' + CONFIG.channelId.slice(2);
+// ("UULF…" ise yalnızca normal uzun videolar)
+var PLAYLIST_ID = (CONFIG.noShorts ? 'UULF' : 'UUSH') + CONFIG.channelId.slice(2);
+// Görünen video alanının en-boy oranı (genişlik / yükseklik)
+var ASPECT = CONFIG.noShorts ? 16 / 9 : 9 / 16;
 // iframe'in üstten ve alttan taşan (gizlenen) kısmı, piksel
 var BLEED = 260;
 
@@ -102,9 +107,9 @@ function layout() {
   stage.style.transform =
     'translate(-50%, -50%) rotate(' + (rotated ? CONFIG.rotate : 0) + 'deg)';
 
-  // Sahneye sığan en büyük 9:16 alan
-  var w = Math.min(sw, sh * 9 / 16);
-  var h = w * 16 / 9;
+  // Sahneye sığan en büyük video alanı (Shorts: 9:16, normal: 16:9)
+  var w = Math.min(sw, sh * ASPECT);
+  var h = w / ASPECT;
   frame.style.width = w + 'px';
   frame.style.height = h + 'px';
   frame.style.marginLeft = (-w / 2) + 'px';
