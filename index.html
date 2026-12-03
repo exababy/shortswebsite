@@ -74,6 +74,8 @@ var CONFIG = {
             (params.has('noshorts') && params.get('noshorts') !== '0'),
   // 0 | 90 | 270 — TV fiziksel olarak dik asılı ama görüntü yatay geliyorsa
   rotate: parseInt(params.get('rotate') || '0', 10),
+  // Hedef video kalitesi: max (4K'ya kadar) | 1440 | 1080 | 720 | auto
+  quality: (params.get('quality') || 'max').toLowerCase(),
   // 1 = sesli dene (tarayıcı izin vermezse sessiz devam eder)
   sound: params.get('sound') === '1',
   // Her açılışta rastgele bir videodan başla ve karışık sırayla oynat
@@ -117,11 +119,41 @@ function layout() {
   frame.style.marginLeft = (-w / 2) + 'px';
   frame.style.marginTop = (-h / 2) + 'px';
 
+  // YouTube kaliteyi oynatıcının piksel boyutuna göre seçer. Oynatıcıyı
+  // hedef çözünürlük kadar büyük kurup CSS ile ekrana sığacak şekilde
+  // küçültüyoruz; böylece küçük/düşük çözünürlüklü tarayıcı penceresinde
+  // bile en yüksek kalite istenir.
+  var q = qualityScale(Math.min(w, h));
   var iframe = frame.querySelector('iframe');
   if (iframe) {
     iframe.style.top = (-BLEED) + 'px';
-    iframe.style.height = (h + BLEED * 2) + 'px';
+    iframe.style.width = Math.ceil(w * q) + 'px';
+    iframe.style.height = Math.ceil((h + BLEED * 2) * q) + 'px';
+    iframe.style.transformOrigin = '0 0';
+    iframe.style.transform = q === 1 ? 'none' : 'scale(' + (1 / q) + ')';
   }
+}
+
+// Videonun kısa kenarı (cihaz pikseli) hedef çözünürlüğe ulaşsın diye
+// oynatıcının kaç kat büyük kurulacağı
+function qualityScale(shortSideCss) {
+  if (CONFIG.quality === 'auto') return 1;
+  var target = CONFIG.quality === 'max' ? 2160 : parseInt(CONFIG.quality, 10);
+  if (!target || !shortSideCss) return 1;
+  var actual = shortSideCss * (window.devicePixelRatio || 1);
+  return Math.min(6, Math.max(1, target / actual));
+}
+
+// Eski/alternatif oynatıcılarda işe yarayan doğrudan kalite isteği
+// (yeni oynatıcılar yok sayar; asıl etki oynatıcı boyutundan gelir)
+function requestQuality() {
+  if (CONFIG.quality === 'auto' || !player) return;
+  var level = CONFIG.quality === 'max' ? 'highres' :
+              CONFIG.quality === '1440' ? 'hd1440' :
+              CONFIG.quality === '1080' ? 'hd1080' :
+              CONFIG.quality === '720' ? 'hd720' : 'highres';
+  try { player.setPlaybackQualityRange && player.setPlaybackQualityRange(level, level); } catch (_) {}
+  try { player.setPlaybackQuality && player.setPlaybackQuality(level); } catch (_) {}
 }
 window.addEventListener('resize', layout);
 layout();
@@ -173,6 +205,7 @@ window.onYouTubeIframeAPIReady = function () {
 
 function onReady() {
   layout();
+  requestQuality();
   player.setLoop(true);
   if (CONFIG.shuffle) pickRandomStart(0);
   else player.playVideo();
@@ -197,6 +230,9 @@ function pickRandomStart(attempt) {
 }
 
 function onStateChange(e) {
+  if (e.data === YT.PlayerState.BUFFERING || e.data === YT.PlayerState.UNSTARTED) {
+    requestQuality();
+  }
   if (e.data === YT.PlayerState.PLAYING) {
     lastProgress = Date.now();
     // Başlık/yüklenme katmanları kaybolsun diye kısa bir gecikmeyle perdeyi aç
