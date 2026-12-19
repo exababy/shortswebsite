@@ -162,7 +162,11 @@ function qualityScale(shortSideCss) {
   var target = CONFIG.quality === 'max' ? 2160 : parseInt(CONFIG.quality, 10);
   if (!target || !shortSideCss) return 1;
   var actual = shortSideCss * (window.devicePixelRatio || 1);
-  return Math.min(6, Math.max(1, target / actual));
+  // Ekran hedeften büyükse (ör. 4K TV) oynatıcıyı küçük kurup büyütürüz:
+  // YouTube 4K'ya çıkmaya çalışıp zayıf TV işlemcisinde takılmasın,
+  // tam hedef kaliteyi seçsin. "max" ise hiç küçültme.
+  var min = CONFIG.quality === 'max' ? 1 : 0.25;
+  return Math.min(6, Math.max(min, target / actual));
 }
 
 // Eski/alternatif oynatıcılarda işe yarayan doğrudan kalite isteği
@@ -322,7 +326,13 @@ window.onYouTubeIframeAPIReady = function () {
     events: {
       onReady: onReady,
       onStateChange: onStateChange,
-      onError: onError
+      onError: onError,
+      onPlaybackQualityChange: function (e) {
+        var t = 0;
+        try { t = player.getCurrentTime(); } catch (_) {}
+        qualityLog.push(e.data + '@' + t.toFixed(0) + 'sn');
+        if (qualityLog.length > 6) qualityLog.shift();
+      }
     }
   };
   if (ownList) options.videoId = queue[0];
@@ -389,6 +399,7 @@ function onStateChange(e) {
   }
 }
 
+var qualityLog = [];   // son kalite değişimleri (teşhis ekranı için)
 var lastError = '-';
 var errorCount = 0;
 var skipCount = 0;
@@ -524,7 +535,10 @@ if (CONFIG.debug) {
     } catch (_) { lines.push('oynatıcı hazır değil'); }
     lines.push('hata ' + lastError + ' (' + errorCount + ') | atlanan ' + skipCount +
                ' | perde ' + (curtain.classList.contains('open') ? 'açık' : 'kapalı') +
-               ' | ağ ' + (navigator.onLine ? 'var' : 'yok'));
+               ' | ağ ' + (navigator.onLine ? 'var' : 'yok') +
+               (navigator.connection && navigator.connection.downlink
+                 ? ' ~' + navigator.connection.downlink + 'Mbit' : ''));
+    lines.push('kalite geçmişi ' + (qualityLog.join(' ') || '-'));
     debugEl.textContent = lines.join('\n');
   }, 1000);
 }
