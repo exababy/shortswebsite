@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>Kebapçı Yalçın</title>
 <style>
   html, body {
@@ -49,6 +52,17 @@
     pointer-events: none;
   }
   #curtain.open { opacity: 0; }
+  #debug {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    margin: 0;
+    padding: 1.5vmin 2vmin;
+    font: 2.2vmin/1.4 monospace;
+    color: #0f0;
+    background: rgba(0, 0, 0, .75);
+    white-space: pre-wrap;
+    pointer-events: none;
+  }
 </style>
 </head>
 <body>
@@ -56,10 +70,13 @@
   <div id="frame">
     <div id="player"></div>
     <div id="curtain"></div>
+    <pre id="debug" hidden></pre>
   </div>
 </div>
 
 <script>
+// Bu sayfanın kendi kodu: sunucudaki sürümle karşılaştırmak için
+var SELF_SRC = document.currentScript ? document.currentScript.textContent : '';
 /* ------------------------------------------------------------------
    AYARLAR
    Adres çubuğundan da değiştirilebilir, örn:  ?rotate=90&sound=1
@@ -74,8 +91,12 @@ var CONFIG = {
             (params.has('noshorts') && params.get('noshorts') !== '0'),
   // 0 | 90 | 270 — TV fiziksel olarak dik asılı ama görüntü yatay geliyorsa
   rotate: parseInt(params.get('rotate') || '0', 10),
-  // Hedef video kalitesi: max (4K'ya kadar) | 1440 | 1080 | 720 | auto
-  quality: (params.get('quality') || 'max').toLowerCase(),
+  // Hedef video kalitesi: 1080 (varsayılan) | max (4K) | 1440 | 720 | auto
+  // Shorts en fazla 1080p yüklendiği için 1080 yeterli; daha büyüğü
+  // TV tarayıcısını gereksiz yorar.
+  quality: (params.get('quality') || '1080').toLowerCase(),
+  // ?debug=1 → ekranın köşesinde durum bilgisi göster (sorun teşhisi için)
+  debug: params.get('debug') === '1',
   // 1 = sesli dene (tarayıcı izin vermezse sessiz devam eder)
   sound: params.get('sound') === '1',
   // Her açılışta rastgele bir videodan başla ve karışık sırayla oynat
@@ -167,25 +188,116 @@ var wantsReload = false;
 // Rastgele başlangıç videosu seçilene kadar perde kapalı kalır
 var startPicked = !CONFIG.shuffle;
 
-function reloadPage() {
-  // Önbelleğe takılmadan yenile; ağ yoksa mevcut sayfa çalışmaya devam eder
-  fetch(location.href, { cache: 'no-store' })
-    .then(function () { location.reload(); })
-    .catch(function () { /* internet yok — sonra tekrar dene */ });
+/* ---------- Kendi video listemiz (videos.json) ----------
+   Videolar kimlikleriyle tek tek oynatılır. YouTube'un gömülü oynatma
+   listesi bazen hiç yüklenmiyor (ekran siyah kalıyor) ve en fazla 200
+   video veriyor; bu liste ikisini de çözer. Dosya okunamazsa eski
+   yönteme (gömülü oynatma listesi) dönülür. */
+var queue = [];        // oynatılacak video kimlikleri
+var queuePos = 0;
+var ownList = false;   // true: videos.json kullanılıyor
+
+function shuffled(ids) {
+  var a = ids.slice();
+  for (var i = a.length - 1; i > 0; i--) {
+    var j = Math.floor(Math.random() * (i + 1));
+    var tmp = a[i]; a[i] = a[j]; a[j] = tmp;
+  }
+  return a;
 }
 
+function fetchVideoList() {
+  // videos.json yalnızca varsayılan kanal içindir
+  if (params.get('channel')) return Promise.reject();
+  var url = INDEX_URL.replace(/[^\/]*$/, '') + 'videos.json?_=' + Date.now();
+  return fetch(url, { cache: 'no-store' })
+    .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+    .then(function (data) {
+      var ids = (data && data[CONFIG.noShorts ? 'videos' : 'shorts']) || [];
+      ids = ids.filter(function (id) { return /^[\w-]{11}$/.test(id); });
+      if (!ids.length) throw 0;
+      return ids;
+    });
+}
+
+function setQueue(ids, avoidFirst) {
+  queue = CONFIG.shuffle ? shuffled(ids) : ids.slice();
+  // Yeni tur, az önce biten videoyla başlamasın
+  if (queue.length > 1 && queue[0] === avoidFirst) queue.push(queue.shift());
+  queuePos = 0;
+}
+
+// Sıradaki videoya geç (her iki yöntemde ortak)
+function advance() {
+  if (!player) return;
+  if (!ownList) { try { player.nextVideo(); player.playVideo(); } catch (_) {} return; }
+  var current = queue[queuePos];
+  queuePos++;
+  if (queuePos >= queue.length) {
+    setQueue(queue, current);
+    // Tur bitti: yeni yüklenen videolar için listeyi arka planda tazele
+    fetchVideoList().then(function (ids) {
+      var known = {};
+      queue.forEach(function (id) { known[id] = 1; });
+      var changed = ids.length !== queue.length ||
+                    ids.some(function (id) { return !known[id]; });
+      if (changed) setQueue(ids, queue[queuePos]);
+    }).catch(function () {});
+  }
+  try { player.loadVideoById(queue[queuePos]); } catch (_) {}
+}
+
+/* ---------- Önbellek: her zaman sunucudaki en güncel sürüm ---------- */
+// Sayfanın asıl kaynağı (/noshorts altında bir üst klasördeki index.html)
+var INDEX_URL = /\/noshorts(\/|$)/.test(location.pathname)
+  ? '../index.html' : location.pathname;
+
+// Önbelleği atlayarak sunucudaki güncel sayfa metnini getir
+function fetchFresh() {
+  return fetch(INDEX_URL + '?_=' + Date.now(), { cache: 'no-store' })
+    .then(function (r) { if (!r.ok) throw 0; return r.text(); });
+}
+
+// Adrese her seferinde farklı bir "_" değeri koyarak yenile; tarayıcı
+// eski kopyayı kullanamaz. Ağ yoksa mevcut sayfa çalışmaya devam eder.
+function reloadPage() {
+  fetchFresh().then(function () {
+    var u = new URL(location.href);
+    u.searchParams.set('_', Date.now());
+    location.replace(u.toString());
+  }).catch(function () { /* internet yok — sonra tekrar dene */ });
+}
+
+// Sunucudaki sayfa bu sayfadan farklıysa (yeni sürüm yayınlandıysa ya da
+// tarayıcı eski kopyayı açtıysa) bir sonraki video geçişinde yenile
+function checkForUpdate() {
+  if (!SELF_SRC) return;
+  fetchFresh().then(function (text) {
+    var m = text.match(/<script>([\s\S]*?)<\/script>/);
+    if (!m || m[1] === SELF_SRC) return;
+    var stamp = parseInt(new URLSearchParams(location.search).get('_') || '0', 10);
+    if (Date.now() - stamp < 120000) return;   // az önce yeniledik: döngüye girme
+    wantsReload = true;
+    // Henüz hiçbir şey oynamıyorsa beklemeden yenile
+    if (!curtain.classList.contains('open')) reloadPage();
+  }).catch(function () {});
+}
+setTimeout(checkForUpdate, 3000);
+setInterval(checkForUpdate, 5 * 60 * 1000);
+
 window.onYouTubeIframeAPIReady = function () {
-  player = new YT.Player('player', {
+  var options = {
     width: '100%',
     height: '100%',
     host: 'https://www.youtube-nocookie.com',
-    playerVars: {
+    playerVars: Object.assign(ownList ? {} : {
       listType: 'playlist',
       list: PLAYLIST_ID,
+      loop: 1
+    }, {
       autoplay: 1,
       mute: 1,              // otomatik oynatma için sessiz başla
       controls: 0,
-      loop: 1,
       playsinline: 1,
       rel: 0,
       fs: 0,
@@ -194,18 +306,21 @@ window.onYouTubeIframeAPIReady = function () {
       cc_load_policy: 0,
       modestbranding: 1,
       origin: location.origin
-    },
+    }),
     events: {
       onReady: onReady,
       onStateChange: onStateChange,
       onError: onError
     }
-  });
+  };
+  if (ownList) options.videoId = queue[0];
+  player = new YT.Player('player', options);
 };
 
 function onReady() {
   layout();
   requestQuality();
+  if (ownList) { startPicked = true; player.playVideo(); return; }
   player.setLoop(true);
   if (CONFIG.shuffle) pickRandomStart(0);
   else player.playVideo();
@@ -245,6 +360,7 @@ function onStateChange(e) {
   } else if (e.data === YT.PlayerState.ENDED) {
     curtain.classList.remove('open');
     if (wantsReload) { reloadPage(); return; }
+    if (ownList) { advance(); return; }
     // loop=1 listeyi başa sarar; sarmazsa elle başa dön
     setTimeout(function () {
       if (player.getPlayerState() === YT.PlayerState.ENDED) player.playVideoAt(0);
@@ -261,10 +377,19 @@ function onStateChange(e) {
   }
 }
 
-function onError() {
+var lastError = '-';
+var errorCount = 0;
+var skipCount = 0;
+var errorStreak = 0;
+
+function onError(e) {
   // Gömülemeyen / silinmiş video: atla
+  lastError = e && e.data;
+  errorCount++;
+  errorStreak++;
   curtain.classList.remove('open');
-  setTimeout(function () { try { player.nextVideo(); } catch (_) {} }, 500);
+  // Arka arkaya çok hata varsa (ağ sorunu) YouTube'u yormadan yavaşla
+  setTimeout(advance, errorStreak > 5 ? 5000 : 500);
 }
 
 function tryUnmute() {
@@ -300,7 +425,16 @@ setInterval(function () {
 
   if (player && player.getCurrentTime) {
     var t = player.getCurrentTime();
-    if (t !== lastTime) { lastTime = t; lastProgress = now; }
+    if (t !== lastTime) {
+      // Video ilerliyor: perde bir olay kaçırıldığı için kapalı kaldıysa aç
+      if (lastTime >= 0 && t > lastTime && t > 0.3 && startPicked &&
+          player.getPlayerState() === YT.PlayerState.PLAYING) {
+        curtain.classList.add('open');
+        errorStreak = 0;
+      }
+      lastTime = t;
+      lastProgress = now;
+    }
 
     var stalled = (now - lastProgress) / 1000;
     if (stalled > CONFIG.stallSeconds * 3) {
@@ -308,7 +442,10 @@ setInterval(function () {
       lastProgress = now;
     } else if (stalled > CONFIG.stallSeconds) {
       curtain.classList.remove('open');
-      try { player.nextVideo(); player.playVideo(); } catch (_) {}
+      skipCount++;
+      startPicked = true;
+      advance();
+      lastProgress = now - (CONFIG.stallSeconds - 8) * 1000;  // 8 sn sonra tekrar dene
     }
   } else if (now - pageLoadedAt > 30000 && !player) {
     reloadPage();                         // YouTube API hiç yüklenmedi
@@ -321,6 +458,56 @@ setInterval(function () {
     wantsReload = true;
   }
 }, 2000);
+
+/* ---------- Kendi listede video sonu ----------
+   Gömülü oynatıcı Shorts'ları "bitti" demeden başa sarıp tekrar oynatıyor;
+   bu yüzden sonu kendimiz yakalayıp sıradaki videoya geçiyoruz. */
+var nearEnd = false;
+setInterval(function () {
+  if (!ownList || !player || !player.getDuration) return;
+  var d, t;
+  try { d = player.getDuration(); t = player.getCurrentTime(); } catch (_) { return; }
+  if (!(d > 0)) { nearEnd = false; return; }
+  var atEnd = t >= d - 0.4;
+  var looped = nearEnd && t < 1;          // sonu kaçırdık, video başa sardı
+  nearEnd = t >= d - 1.5;
+  if (atEnd || looped) {
+    nearEnd = false;
+    curtain.classList.remove('open');
+    if (wantsReload) { wantsReload = false; reloadPage(); }
+    advance();
+  }
+}, 200);
+
+/* ---------- Teşhis ekranı (?debug=1) ---------- */
+if (CONFIG.debug) {
+  var debugEl = document.getElementById('debug');
+  debugEl.hidden = false;
+  setInterval(function () {
+    var lines = [];
+    var states = { '-1': 'başlamadı', 0: 'bitti', 1: 'oynuyor', 2: 'duraklatıldı', 3: 'yükleniyor', 5: 'hazır' };
+    lines.push('ekran ' + window.innerWidth + 'x' + window.innerHeight +
+               ' dpr ' + (window.devicePixelRatio || 1) +
+               ' | hedef ' + CONFIG.quality);
+    var f = frame.querySelector('iframe');
+    if (f) lines.push('oynatıcı ' + f.style.width + ' x ' + f.style.height);
+    try {
+      var st = player.getPlayerState();
+      lines.push('durum ' + (states[st] || st) +
+                 ' | kalite ' + player.getPlaybackQuality() +
+                 ' | sn ' + player.getCurrentTime().toFixed(1));
+      lines.push('mevcut ' + (player.getAvailableQualityLevels() || []).join(','));
+      lines.push((ownList ? 'kendi liste ' + (queuePos + 1) + '/' + queue.length
+                          : 'youtube listesi ' + (player.getPlaylistIndex() + 1) + '/' +
+                            (player.getPlaylist() || []).length) +
+                 ' ' + ((player.getVideoData() || {}).video_id || ''));
+    } catch (_) { lines.push('oynatıcı hazır değil'); }
+    lines.push('hata ' + lastError + ' (' + errorCount + ') | atlanan ' + skipCount +
+               ' | perde ' + (curtain.classList.contains('open') ? 'açık' : 'kapalı') +
+               ' | ağ ' + (navigator.onLine ? 'var' : 'yok'));
+    debugEl.textContent = lines.join('\n');
+  }, 1000);
+}
 
 window.addEventListener('online', function () {
   if (!player) reloadPage();
@@ -336,11 +523,24 @@ document.addEventListener('visibilitychange', keepAwake);
 keepAwake();
 
 /* ---------- YouTube IFrame API ---------- */
-(function () {
+function loadYouTubeApi() {
   var s = document.createElement('script');
   s.src = 'https://www.youtube.com/iframe_api';
   s.onerror = function () { setTimeout(reloadPage, 10000); };
   document.head.appendChild(s);
+}
+
+// Önce kendi listemizi dene (en fazla 6 sn bekle), sonra oynatıcıyı kur
+(function () {
+  var started = false;
+  function start() { if (!started) { started = true; loadYouTubeApi(); } }
+  fetchVideoList().then(function (ids) {
+    if (started) return;
+    setQueue(ids);
+    ownList = true;
+    start();
+  }).catch(start);
+  setTimeout(start, 6000);
 })();
 </script>
 </body>

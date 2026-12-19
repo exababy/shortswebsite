@@ -1,0 +1,39 @@
+name: Video listesini güncelle
+
+# Kanalın Shorts / video kimliklerini videos.json dosyasına yazar.
+# Site bu dosyadan oynatır; yeni yüklenen videolar böylece siteye girer.
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"   # 3 saatte bir
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-videos
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet --upgrade yt-dlp
+      - run: python3 scripts/update_videos.py
+      - name: Değişiklik varsa kaydet
+        run: |
+          if git diff --quiet -- videos.json; then
+            echo "Değişiklik yok"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add videos.json
+          git commit -m "Video listesini güncelle"
+          git push
