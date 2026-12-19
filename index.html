@@ -57,7 +57,7 @@
     left: 0; right: 0; bottom: 0;
     margin: 0;
     padding: 1.5vmin 2vmin;
-    font: 2.2vmin/1.4 monospace;
+    font: 1.9vmin/1.35 monospace;
     color: #0f0;
     background: rgba(0, 0, 0, .75);
     white-space: pre-wrap;
@@ -97,6 +97,13 @@ var CONFIG = {
   quality: (params.get('quality') || '1080').toLowerCase(),
   // ?debug=1 → ekranın köşesinde durum bilgisi göster (sorun teşhisi için)
   debug: params.get('debug') === '1',
+  // Deneme anahtarları (TV'ye özgü kalite sorunlarını ayırt etmek için):
+  // ?yt=1   → oynatıcıyı youtube-nocookie.com yerine youtube.com'dan yükle
+  //           (YouTube'un o cihazda sakladığı eski ölçümler sıfırdan başlar)
+  // ?mute=0 → sessize almadan başlat (ses istenmiyorsa &volume=0)
+  youtubeHost: params.get('yt') === '1',
+  startMuted: params.get('mute') !== '0',
+  volume: params.has('volume') ? parseInt(params.get('volume'), 10) : 100,
   // 1 = sesli dene (tarayıcı izin vermezse sessiz devam eder)
   sound: params.get('sound') === '1',
   // Her açılışta rastgele bir videodan başla ve karışık sırayla oynat
@@ -305,14 +312,15 @@ window.onYouTubeIframeAPIReady = function () {
   var options = {
     width: '100%',
     height: '100%',
-    host: 'https://www.youtube-nocookie.com',
+    host: CONFIG.youtubeHost ? 'https://www.youtube.com'
+                             : 'https://www.youtube-nocookie.com',
     playerVars: Object.assign(ownList ? {} : {
       listType: 'playlist',
       list: PLAYLIST_ID,
       loop: 1
     }, {
       autoplay: 1,
-      mute: 1,              // otomatik oynatma için sessiz başla
+      mute: CONFIG.startMuted ? 1 : 0,   // otomatik oynatma için sessiz başla
       controls: 0,
       playsinline: 1,
       rel: 0,
@@ -342,6 +350,18 @@ window.onYouTubeIframeAPIReady = function () {
 function onReady() {
   layout();
   requestQuality();
+  if (!CONFIG.startMuted) {
+    try { player.unMute(); player.setVolume(CONFIG.volume); } catch (_) {}
+    // Tarayıcı sesli otomatik oynatmaya izin vermezse sessize dön
+    setTimeout(function () {
+      try {
+        if (player.getPlayerState() !== YT.PlayerState.PLAYING &&
+            player.getPlayerState() !== YT.PlayerState.BUFFERING) {
+          player.mute(); player.playVideo();
+        }
+      } catch (_) {}
+    }, 4000);
+  }
   if (ownList) { startPicked = true; player.playVideo(); return; }
   player.setLoop(true);
   if (CONFIG.shuffle) pickRandomStart(0);
@@ -511,6 +531,44 @@ setInterval(function () {
 }, 200);
 
 /* ---------- Teşhis ekranı (?debug=1) ---------- */
+var deviceInfo = '', codecInfo = 'codec ölçülüyor…';
+if (CONFIG.debug) {
+  (function () {
+    var ua = navigator.userAgent;
+    var c = navigator.connection || {};
+    var m = function (re) { var r = ua.match(re); return r ? r[1] : '?'; };
+    deviceInfo = 'android ' + m(/Android ([\d.]+)/) + ' chrome ' + m(/Chrome\/(\d+)/) +
+      (/; wv\)/.test(ua) ? ' webview' : '') +
+      ' | çekirdek ' + (navigator.hardwareConcurrency || '?') +
+      ' bellek ' + (navigator.deviceMemory || '?') + 'GB' +
+      ' | veri tasarrufu ' + (c.saveData ? 'AÇIK' : 'kapalı') +
+      ' | bağlantı ' + (c.effectiveType || '?') + '/' + (c.type || '?') +
+      ' | ' + document.visibilityState +
+      (window.top !== window ? ' çerçeve içinde' : '') +
+      ' | ' + (CONFIG.youtubeHost ? 'youtube.com' : 'nocookie') +
+      (CONFIG.startMuted ? ' sessiz' : ' sesli');
+    // Cihaz 1080p'yi hangi codec ile, donanımla ve akıcı çözebiliyor?
+    var codecs = { h264: 'avc1.640028', vp9: 'vp09.00.40.08', av1: 'av01.0.08M.08' };
+    var parts = [];
+    var pending = Object.keys(codecs).map(function (name) {
+      var type = 'video/' + (name === 'vp9' ? 'webm' : 'mp4') + '; codecs="' + codecs[name] + '"';
+      var mse = window.MediaSource && MediaSource.isTypeSupported(type);
+      if (!mse || !navigator.mediaCapabilities) {
+        parts.push(name + (mse ? ' var' : ' YOK'));
+        return Promise.resolve();
+      }
+      return navigator.mediaCapabilities.decodingInfo({
+        type: 'media-source',
+        video: { contentType: type, width: 1920, height: 1080, bitrate: 5000000, framerate: 30 }
+      }).then(function (r) {
+        parts.push(name + (r.supported ? ' var' : ' YOK') +
+                   (r.smooth ? ' akıcı' : ' TAKILIR') +
+                   (r.powerEfficient ? ' donanım' : ' YAZILIM'));
+      }).catch(function () { parts.push(name + ' ?'); });
+    });
+    Promise.all(pending).then(function () { codecInfo = '1080p: ' + parts.join(' | '); });
+  })();
+}
 if (CONFIG.debug) {
   var debugEl = document.getElementById('debug');
   debugEl.hidden = false;
@@ -539,6 +597,8 @@ if (CONFIG.debug) {
                (navigator.connection && navigator.connection.downlink
                  ? ' ~' + navigator.connection.downlink + 'Mbit' : ''));
     lines.push('kalite geçmişi ' + (qualityLog.join(' ') || '-'));
+    lines.push(deviceInfo);
+    lines.push(codecInfo);
     debugEl.textContent = lines.join('\n');
   }, 1000);
 }
