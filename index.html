@@ -227,6 +227,26 @@ function setQueue(ids, avoidFirst) {
   queuePos = 0;
 }
 
+// Listeyi sunucudan tazele: yeni yüklenen videolar sıranın hemen önüne
+// eklenir (ilk fırsatta oynar), silinenler sıradan çıkarılır
+function refreshVideoList() {
+  if (!ownList) return;
+  fetchVideoList().then(function (ids) {
+    var known = {}, fresh = {};
+    queue.forEach(function (id) { known[id] = 1; });
+    ids.forEach(function (id) { fresh[id] = 1; });
+    var added = ids.filter(function (id) { return !known[id]; });
+    var current = queue[queuePos];
+    var before = queue.slice(0, queuePos + 1).filter(function (id) {
+      return fresh[id] || id === current;
+    });
+    var after = queue.slice(queuePos + 1).filter(function (id) { return fresh[id]; });
+    queue = before.concat(added, after);
+    queuePos = before.length - 1;
+  }).catch(function () {});
+}
+setInterval(refreshVideoList, 10 * 60 * 1000);
+
 // Sıradaki videoya geç (her iki yöntemde ortak)
 function advance() {
   if (!player) return;
@@ -235,14 +255,6 @@ function advance() {
   queuePos++;
   if (queuePos >= queue.length) {
     setQueue(queue, current);
-    // Tur bitti: yeni yüklenen videolar için listeyi arka planda tazele
-    fetchVideoList().then(function (ids) {
-      var known = {};
-      queue.forEach(function (id) { known[id] = 1; });
-      var changed = ids.length !== queue.length ||
-                    ids.some(function (id) { return !known[id]; });
-      if (changed) setQueue(ids, queue[queuePos]);
-    }).catch(function () {});
   }
   try { player.loadVideoById(queue[queuePos]); } catch (_) {}
 }

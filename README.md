@@ -6,7 +6,7 @@ oynatan tek dosyalık statik web sayfası. Dükkân içindeki TV veya dik asıl�
 
 ## Özellikler
 
-- Videoları `videos.json` içindeki kimliklerle tek tek oynatır (kanalın tüm videoları; YouTube'un gömülü listesi en fazla 200 video verir ve bazen hiç yüklenmez). Dosyayı bir GitHub Actions görevi 3 saatte bir günceller
+- Videoları `videos.json` içindeki kimliklerle tek tek oynatır (kanalın tüm videoları; YouTube'un gömülü listesi en fazla 200 video verir ve bazen hiç yüklenmez). Dosyayı bir GitHub Actions görevi saatte bir günceller; açık sayfa listeyi 10 dakikada bir yeniden okur ve yeni videoları sıranın önüne alır
 - `videos.json` okunamazsa veya `?channel=` verilmişse YouTube'un otomatik "yalnızca Shorts" oynatma listesine (`UUSH…`) döner
 - `/noshorts` adresi veya `?noshorts` ile kanalın normal (yatay, 16:9) videolarını (`UULF…`) oynatır
 - Her açılışta rastgele bir videodan başlar ve karışık sırayla oynatır
@@ -56,7 +56,7 @@ Ayarlar `index.html` içindeki `CONFIG` nesnesindedir ve adres çubuğundan değ
 index.html           sayfanın tamamı (HTML + CSS + JavaScript)
 videos.json          oynatılacak video kimlikleri (shorts / videos)
 scripts/update_videos.py           videos.json dosyasını yt-dlp ile üretir
-.github/workflows/update-videos.yml  üretimi 3 saatte bir çalıştırır
+.github/workflows/update-videos.yml  üretimi saatte bir çalıştırır
 noshorts/index.html  ../index.html dosyasını yükleyip aynen çalıştıran ince sarmalayıcı
 .nojekyll            GitHub Pages için
 ```

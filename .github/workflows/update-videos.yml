@@ -5,7 +5,7 @@ name: Video listesini güncelle
 
 on:
   schedule:
-    - cron: "17 */3 * * *"   # 3 saatte bir
+    - cron: "17 * * * *"   # saatte bir
   workflow_dispatch:
 
 permissions:
