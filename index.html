@@ -105,7 +105,7 @@ var CONFIG = {
   // Yeni yüklenen shorts'ları almak için sayfayı yenileme aralığı (saat)
   refreshHours: parseFloat(params.get('refresh') || '3'),
   // Bu kadar saniye oynatma olmazsa sonraki videoya geç
-  stallSeconds: 20
+  stallSeconds: 12
 };
 
 // "UC…" kanal kimliğinden YouTube'un otomatik "yalnızca Shorts" listesi: "UUSH…"
@@ -446,6 +446,14 @@ setInterval(function () {
       startPicked = true;
       advance();
       lastProgress = now - (CONFIG.stallSeconds - 8) * 1000;  // 8 sn sonra tekrar dene
+    } else if (stalled > 4) {
+      // Video başlamadan bekliyorsa önce bir kez daha "oynat" de
+      try {
+        var st = player.getPlayerState();
+        if (st === -1 || st === YT.PlayerState.CUED || st === YT.PlayerState.PAUSED) {
+          player.playVideo();
+        }
+      } catch (_) {}
     }
   } else if (now - pageLoadedAt > 30000 && !player) {
     reloadPage();                         // YouTube API hiç yüklenmedi
